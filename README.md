@@ -2,18 +2,14 @@
 
 App móvil para que un grupo decida algo al azar: quién empieza, qué equipos se forman, qué se cena o a quién le toca el reto. Eslogan: "Toca y que decida el azar."
 
+**[Descargar para Android (APK)](https://github.com/Juanfran24/zaska/releases/latest/download/zaska.apk)**. Al abrirlo, Android pide permiso para instalar aplicaciones desde el navegador. Es para teléfonos; no se abre en un emulador x86.
+
 - Cuatro modos sin registro, sin backend y sin permisos que pedir al usuario.
 - React Native con Expo SDK 58, TypeScript estricto y React Compiler.
 - Los gestos, las animaciones y el dibujo corren en el hilo de UI con Reanimated, Gesture Handler y Skia.
 - El azar vive en funciones puras, separado de la animación, y se prueba con chi cuadrado.
 
-| Inicio                               | Dedos                                | Equipos                                          |
-| ------------------------------------ | ------------------------------------ | ------------------------------------------------ |
-| ![Inicio](docs/screenshots/home.png) | ![Dedos](docs/screenshots/touch.png) | ![Dedos por equipos](docs/screenshots/teams.png) |
-
-| Ruleta                                | Pajitas                                 | Dados                               |
-| ------------------------------------- | --------------------------------------- | ----------------------------------- |
-| ![Ruleta](docs/screenshots/wheel.png) | ![Pajitas](docs/screenshots/straws.png) | ![Dados](docs/screenshots/dice.png) |
+<img src="docs/demo.gif" width="320" alt="Zaska en un teléfono: seis dedos y un ganador, reparto en equipos, ruleta, pajitas y seis dados" />
 
 ## Los modos
 
@@ -118,6 +114,14 @@ npm start         # solo Metro, con la app ya instalada
 En Windows, clona en una ruta corta, como `C:\dev\zaska`. Las rutas de los módulos nativos se acercan al límite de 260 caracteres aun con el plugin.
 
 En macOS, `npm run ios` genera y compila el proyecto de iOS, todavía sin probar.
+
+### Generar el APK de la demo
+
+```sh
+npx eas-cli@latest build --platform android --profile preview
+```
+
+El perfil `preview` de [eas.json](eas.json) compila en Expo un APK para teléfonos ARM. Expo lo borra a los 14 días, por lo que la descarga se publica como Release de GitHub. Requiere acceso al proyecto de Expo.
 
 ## Pruebas
 

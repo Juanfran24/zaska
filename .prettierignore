@@ -1,0 +1,11 @@
+node_modules/
+.claude/
+.expo/
+android/
+ios/
+dist/
+package-lock.json
+skills-lock.json
+AGENTS.md
+app.json
+package.json

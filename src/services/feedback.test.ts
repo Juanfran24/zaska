@@ -1,5 +1,6 @@
 import type { AudioStatus } from 'expo-audio';
 import type * as HapticsModule from 'expo-haptics';
+import type * as ReactNative from 'react-native';
 
 import type * as FeedbackModule from '@/services/feedback';
 import type * as SettingsModule from '@/services/settings';
@@ -71,6 +72,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  jest.restoreAllMocks();
   jest.useRealTimers();
 });
 
@@ -100,14 +102,27 @@ describe('háptica', () => {
 });
 
 describe('sonido', () => {
-  it('se mezcla con la música y respeta el modo silencio', async () => {
-    const { preloadFeedback } = loadService();
-    await Promise.all([preloadFeedback(), preloadFeedback()]);
-    expect(mockSetAudioMode).toHaveBeenCalledTimes(1);
-    expect(mockSetAudioMode).toHaveBeenCalledWith(
-      expect.objectContaining({ playsInSilentMode: false, interruptionMode: 'mixWithOthers' }),
-    );
-  });
+  it.each([
+    // El interruptor de silencio de iOS calla los juegos.
+    { os: 'ios', playsInSilentMode: false },
+    // El timbre de Android, en silencio o vibración, no afecta al volumen multimedia.
+    { os: 'android', playsInSilentMode: true },
+  ] as const)(
+    'en $os se mezcla con la música y sigue su convención de silencio',
+    async (expected) => {
+      const { preloadFeedback } = loadService();
+      const { Platform } = jest.requireActual<typeof ReactNative>('react-native');
+      jest.replaceProperty(Platform, 'OS', expected.os);
+      await Promise.all([preloadFeedback(), preloadFeedback()]);
+      expect(mockSetAudioMode).toHaveBeenCalledTimes(1);
+      expect(mockSetAudioMode).toHaveBeenCalledWith(
+        expect.objectContaining({
+          playsInSilentMode: expected.playsInSilentMode,
+          interruptionMode: 'mixWithOthers',
+        }),
+      );
+    },
+  );
 
   it('respeta el ajuste de sonido sin quitar la vibración', async () => {
     const { Haptics, playFeedback, preloadFeedback, setSetting } = loadService();

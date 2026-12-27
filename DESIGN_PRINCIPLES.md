@@ -115,7 +115,7 @@ Las pantallas dicen qué ha pasado con `playFeedback(evento)`. El servicio decid
 - Un evento por causa. Si varios dados aterrizan a la vez, suena uno.
 - `tick` se limita a uno cada 40 ms; por encima de esa velocidad se pierden, no se acumulan.
 - En Android, `Clock_Tick` y `Virtual_Key` existen en todas las versiones. `Segment_Tick` exige Android 14 y falla en las anteriores.
-- El sonido respeta el modo silencio, se mezcla con la música que ya suene y dura menos de 1 segundo.
+- En iOS el sonido respeta el interruptor de silencio. En Android sigue el volumen multimedia, no el modo del timbre. En los dos se mezcla con la música que ya suene y dura menos de 1 segundo.
 - Vibración y sonido se apagan por separado. Nunca son la única señal: todo se entiende en silencio y sin vibración.
 
 ## Accesibilidad

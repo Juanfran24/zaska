@@ -1,10 +1,10 @@
 import {
-  BlurStyle,
   ClipOp,
   PaintStyle,
   Skia,
   StrokeCap,
   StrokeJoin,
+  TileMode,
   type SkCanvas,
   type SkPath,
   type SkPicture,
@@ -58,8 +58,8 @@ function strokePaint(color: string, width: number) {
 
 /**
  * El halo y las marcas de la moneda se dibujan para un cuerpo de este tamaño, en dp, y la matriz
- * del plano los lleva al real. Así sus pinceles y el desenfoque, que son memoria nativa, se crean
- * una vez y no en cada fotograma.
+ * del plano los lleva al real. Así sus pinceles, que son memoria nativa, se crean una vez y no en
+ * cada fotograma.
  */
 const referenceSize = 100;
 
@@ -74,7 +74,34 @@ const headsStroke = strokePaint(accent, referenceSize * 0.075);
 const tailsStroke = strokePaint(accent, referenceSize * 0.12);
 /** El único que cambia: solo se usa con algo en el aire, y eso solo pasa en el hilo de UI. */
 const glowFill = fillPaint(accent);
-glowFill.setMaskFilter(Skia.MaskFilter.MakeBlur(BlurStyle.Normal, referenceSize * 0.3, true));
+/**
+ * Un degradado y no un desenfoque: con el tamaño cambiando en cada fotograma, Skia guardaría en la
+ * GPU una textura desenfocada por halo y fotograma.
+ */
+const glowRadius = referenceSize * 1.45;
+const glowFalloff = [
+  [0, 0.93],
+  [0.24, 0.85],
+  [0.38, 0.67],
+  [0.48, 0.47],
+  [0.59, 0.28],
+  [0.69, 0.15],
+  [0.83, 0.05],
+  [1, 0],
+] as const;
+glowFill.setShader(
+  Skia.Shader.MakeRadialGradient(
+    { x: 0, y: 0 },
+    glowRadius,
+    glowFalloff.map(([, alpha]) => {
+      const color = Skia.Color(accent);
+      color[3] = alpha;
+      return color;
+    }),
+    glowFalloff.map(([stop]) => stop),
+    TileMode.Clamp,
+  ),
+);
 
 /** Puntos de cada cara en una rejilla de -1 a 1. */
 const pips: readonly (readonly (readonly [number, number])[])[] = [
@@ -199,26 +226,60 @@ function convexHull(points: ScreenPoint[]): ScreenPoint[] {
   return [...chain(sorted), ...chain(sorted.reverse())];
 }
 
-/** Envuelve un contorno convexo a una distancia fija, con arcos en los vértices. */
-function roundedOutline(hull: readonly ScreenPoint[], radius: number): SkPath {
+/** Giro máximo entre dos lados seguidos de un arco, en radianes: a este tamaño se ve curvo. */
+const arcStep = 0.17;
+
+/**
+ * Envuelve un contorno convexo a una distancia fija, con las esquinas redondas o en punta.
+ *
+ * Son siempre polígonos, no arcos: Skia no reconoce como convexa una mezcla de rectas y arcos
+ * tangentes, así que la dibuja en la CPU y guarda en la GPU una textura por dado y fotograma,
+ * hasta llenar cientos de MB. Un polígono convexo se dibuja en la GPU, y recortar con uno de
+ * hasta ocho lados tampoco necesita textura.
+ */
+function offsetOutline(
+  hull: readonly ScreenPoint[],
+  distance: number,
+  corners: 'round' | 'sharp',
+): SkPath {
   'worklet';
-  const builder = Skia.PathBuilder.Make();
-  // Una vuelta más que lados: el último arco cierra en el punto de partida.
-  for (let i = 0; i <= hull.length; i++) {
-    const point = hull[i % hull.length] as ScreenPoint;
+  const normals = hull.map((point, i) => {
     const next = hull[(i + 1) % hull.length] as ScreenPoint;
     const length = Math.hypot(next.x - point.x, next.y - point.y);
-    const offsetX = ((next.y - point.y) / length) * radius;
-    const offsetY = ((point.x - next.x) / length) * radius;
-    const x = point.x + offsetX;
-    const y = point.y + offsetY;
+    return { x: (next.y - point.y) / length, y: (point.x - next.x) / length };
+  });
+  const outline: ScreenPoint[] = [];
+  hull.forEach((point, i) => {
+    const before = normals[(i + hull.length - 1) % hull.length] as ScreenPoint;
+    const after = normals[i] as ScreenPoint;
+    const cosine = before.x * after.x + before.y * after.y;
+    if (corners === 'sharp') {
+      const reach = distance / (1 + cosine);
+      outline.push({
+        x: point.x + (before.x + after.x) * reach,
+        y: point.y + (before.y + after.y) * reach,
+      });
+      return;
+    }
+    const start = Math.atan2(before.y, before.x);
+    const turn = Math.acos(Math.min(1, Math.max(-1, cosine)));
+    const steps = Math.ceil(turn / arcStep);
+    for (let step = 0; step <= steps; step++) {
+      const angle = start + (steps && (turn * step) / steps);
+      outline.push({
+        x: point.x + Math.cos(angle) * distance,
+        y: point.y + Math.sin(angle) * distance,
+      });
+    }
+  });
+  const builder = Skia.PathBuilder.Make();
+  outline.forEach(({ x, y }, i) => {
     if (i === 0) builder.moveTo(x, y);
-    else builder.arcToRotated(radius, radius, 0, true, false, x, y);
-    if (i < hull.length) builder.lineTo(next.x + offsetX, next.y + offsetY);
-  }
-  const outline = builder.close().detach();
+    else builder.lineTo(x, y);
+  });
+  const path = builder.close().detach();
   builder.dispose();
-  return outline;
+  return path;
 }
 
 function drawDie(canvas: SkCanvas, scene: Scene, center: Vec3, pose: Pose): void {
@@ -250,11 +311,12 @@ function drawDie(canvas: SkCanvas, scene: Scene, center: Vec3, pose: Pose): void
   const outerRadius = radius / (1 - viewDepth(center) / cameraDistance);
   const inset = Math.max(1, scene.size * 0.018);
   // El lienzo se queda con una copia: se liberan ya, sin esperar al recolector de basura.
-  const edge = roundedOutline(hull, outerRadius);
+  const edge = offsetOutline(hull, outerRadius, 'round');
   canvas.drawPath(edge, edgeFill);
   edge.dispose();
-  // Las caras vistas de canto sobresaldrían de los cantos redondos.
-  const body = roundedOutline(hull, outerRadius - inset);
+  // Las caras vistas de canto sobresaldrían de los cantos redondos. En las esquinas basta con un
+  // recorte en punta: las caras ya las tienen redondas.
+  const body = offsetOutline(hull, outerRadius - inset, 'sharp');
   canvas.save();
   canvas.clipPath(body, ClipOp.Intersect, true);
   body.dispose();
@@ -361,7 +423,7 @@ function drawGlow(canvas: SkCanvas, scene: Scene, pose: Pose): void {
   glowFill.setAlphaf(0.4 * strength);
   const zoom = scene.size / referenceSize;
   enterPlane(canvas, scene, [pose.x, pose.y, 0], [zoom, 0, 0], [0, zoom, 0]);
-  canvas.drawCircle(0, 0, referenceSize * 0.7, glowFill);
+  canvas.drawCircle(0, 0, glowRadius, glowFill);
   canvas.restore();
 }
 

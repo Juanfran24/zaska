@@ -159,7 +159,9 @@ export function playFeedback(event: FeedbackEvent): void {
 async function loadSounds(): Promise<void> {
   // Va antes de crear ningún reproductor: sin este modo, Android pausaría la música del usuario.
   await setAudioModeAsync({
-    playsInSilentMode: false,
+    // En iOS manda el interruptor de silencio. En Android, false callaría la app también con el
+    // timbre en vibración, cuando lo normal es que un juego siga el volumen multimedia.
+    playsInSilentMode: Platform.OS === 'android',
     interruptionMode: 'mixWithOthers',
     shouldPlayInBackground: false,
   });

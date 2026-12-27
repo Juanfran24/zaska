@@ -81,7 +81,9 @@ El disco, con sus porciones y textos, se graba en un `SkPicture` que solo se reh
 
 La orientación final se conoce antes de lanzar. [tumble.ts](src/screens/dice/tumble.ts) construye hacia atrás un vuelo con dos rebotes que termina en ella, con cuaterniones para el giro.
 
-En cada fotograma, un worklet calcula la pose y graba la escena ([draw.ts](src/screens/dice/draw.ts)). La perspectiva de una cara plana es una matriz de 3x3, de modo que Skia dibuja los puntos ya deformados. Los cantos redondos salen de rodear el contorno convexo de las ocho esquinas. Los pinceles y el desenfoque del halo se crean una vez, y los trazados temporales se liberan al terminar de usarlos.
+En cada fotograma, un worklet calcula la pose y graba la escena ([draw.ts](src/screens/dice/draw.ts)). La perspectiva de una cara plana es una matriz de 3x3, de modo que Skia dibuja los puntos ya deformados. Los cantos redondos salen de rodear el contorno convexo de las ocho esquinas. Los pinceles se crean una vez, y los trazados temporales se liberan al terminar de usarlos.
+
+Ese contorno es un polígono y no una mezcla de rectas y arcos, por lo que se cuenta en [Lecciones aprendidas](#lecciones-aprendidas-465-mb-de-memoria-gráfica).
 
 ## Justicia del azar
 
@@ -130,19 +132,48 @@ Las pruebas cubren la lógica de `core`, los servicios (persistencia con datos c
 | Entorno                          | Estado                                  |
 | -------------------------------- | --------------------------------------- |
 | Android 15 (API 35), en emulador | Los cuatro modos ejecutados y revisados |
-| Android, en un teléfono          | Sin probar                              |
+| Android 17, en un Galaxy S23     | Los cuatro modos probados a mano        |
 | iOS                              | Sin probar                              |
 
-La revisión incluye el build de producción, una pantalla de 320 dp, texto al 200 % y movimiento reducido. En ese emulador, la mediana por fotograma fue de 17 a 23 ms y el percentil 95 de 30 a 32 ms. Esos tiempos no sirven para juzgar la fluidez en un teléfono.
+En el emulador se revisaron además una pantalla de 320 dp, texto al 200 % y movimiento reducido.
 
-Al entrar y salir de Pajitas unas 120 veces, la memoria nativa subió deprisa al principio y después unos 0,1 MB por ciclo. Las vistas volvieron a su número inicial. Falta comprobar en un teléfono si ese crecimiento se estabiliza.
+### Rendimiento
 
-Un emulador no permite juzgar la vibración, ni el multitouch con varias personas.
+Build de producción en un Galaxy S23, con pantalla de 120 Hz (8,3 ms por fotograma), medido con `dumpsys gfxinfo` y `dumpsys meminfo`:
+
+| Escena                | Mediana | Percentil 95 | Percentil 99 | Fotogramas tardíos |
+| --------------------- | ------- | ------------ | ------------ | ------------------ |
+| Ruleta, un giro       | 5 ms    | 6 ms         | 7 ms         | 0,6 %              |
+| Pajitas, sacar una    | 5 ms    | 6 ms         | 15 ms        | 1,4 %              |
+| Seis dados, 4 tiradas | 5 ms    | 8 ms         | 11 ms        | 7,5 %              |
+
+El arranque en frío tarda unos 0,4 segundos. Al entrar y salir de Pajitas 160 veces, la memoria nativa subió hasta 117 MB, bajó a 101 MB y las vistas volvieron a su número inicial. Dedos no tiene medición propia, porque adb no puede simular varios dedos en un teléfono sin root.
+
+## Lecciones aprendidas: 465 MB de memoria gráfica
+
+En el emulador todo parecía correcto. En el Galaxy S23, la memoria gráfica subía con cada tirada de dados hasta unos 465 MB y no bajaba al salir de la pantalla. Parecía una fuga, pero se estabilizaba ahí: el comportamiento de una caché que se llena.
+
+| Prueba                                          | Memoria gráfica |
+| ----------------------------------------------- | --------------- |
+| Versión inicial                                 | 465 MB          |
+| Halo con degradado en vez de desenfoque         | 465 MB          |
+| Recorte sin suavizado de bordes                 | 463 MB          |
+| Caras proyectadas en código, sin matriz en 3D   | 459 MB          |
+| Contorno como polígono y recorte de pocos lados | 50 MB           |
+
+Los tres primeros cambios salieron de suposiciones. El primero redujo los fotogramas tardíos, pero ninguno tocó la memoria. La causa apareció con una compilación temporal que activaba cada parte del dibujo por separado: el halo y las caras no gastaban nada, y el contorno del dado, por sí solo, llevaba la memoria de 48 a 325 MB.
+
+El contorno mezclaba rectas y arcos, y cambiaba en cada fotograma. La explicación más probable es que Skia no lo reconoce como convexo, lo dibuja en la CPU y guarda una textura por dado y fotograma. No está comprobado en el código de Skia; la mejora sí está medida.
+
+- **Medir en un teléfono real.** El emulador no informaba de esa memoria.
+- **Aislar antes de corregir.** Una compilación que separa las partes costó menos que tres intentos a ciegas.
+- **Distinguir una fuga de una caché.** Repetir el ciclo muchas veces enseña si la memoria crece sin límite o se estabiliza. Aquí se estabilizaba, y aun así era demasiada.
+- **Cuidar los trazados que cambian en cada fotograma.** En Skia, la forma importa tanto como la cantidad.
 
 ## Siguientes pasos
 
-1. Probar en teléfonos Android y iPhone. iOS cancela los toques a partir del sexto dedo; la app ya sugiere Pajitas cuando ocurre.
-2. Medir los fotogramas y la memoria nativa con un build de producción en un teléfono de gama media.
+1. Probar en iPhone. iOS cancela los toques a partir del sexto dedo; la app ya sugiere Pajitas cuando ocurre.
+2. Repetir las mediciones en un teléfono de gama media.
 3. Ejecutar `npm run verify` en integración continua.
 4. Añadir una prueba de extremo a extremo por modo.
 
